@@ -10,6 +10,7 @@ exclude:
   # Internal agent, prompt, and maintenance files. They stay in the
   # repository for review and must not become public Pages.
   - AGENTS.md
+  - DESIGN.md
   - docs/CURSOR_AUTOMATION_PROMPT.md
   - docs/PROFILE_MAINTENANCE.md
   - docs/PROFILE_SOURCES.md

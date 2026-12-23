@@ -79,6 +79,7 @@ Markdown files into public pages unless `_config.yml` excludes them.
 These internal files must remain in the `exclude` list:
 
 - `AGENTS.md`
+- `DESIGN.md`
 - `docs/CURSOR_AUTOMATION_PROMPT.md`
 - `docs/PROFILE_MAINTENANCE.md`
 - `docs/PROFILE_SOURCES.md`
