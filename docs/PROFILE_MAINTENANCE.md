@@ -49,11 +49,12 @@ successful environment build only confirms the install, not the preview.
 If you want to see the profile locally before merging:
 
 ```bash
-npm ci             # one-time install of the tooling
-npm run preview    # serve a live preview at http://localhost:6419
-npm run build      # or write a static preview to dist/index.html
-npm run lint       # Markdown lint
-npm run check:links # confirm links resolve (LinkedIn is skipped; check by hand)
+npm ci               # one-time install of the tooling
+npm run preview      # serve a live preview at http://localhost:6419
+npm run build        # or write a static preview to dist/index.html
+npm run lint         # Markdown lint
+npm run check:links  # confirm links resolve (LinkedIn is skipped; check by hand)
+npm run check:governance # confirm excludes, privacy rules, and DESIGN.md tokens
 ```
 
 The preview sanitizes HTML, so it is safe to render even if the Markdown
@@ -62,7 +63,7 @@ ever contains raw HTML.
 ## What the public site shows
 
 GitHub Pages publishes the rendered profile. The homepage is `README.md`.
-Internal files (`AGENTS.md`, `docs/PROFILE_SOURCES.md`,
+Internal files (`AGENTS.md`, `DESIGN.md`, `docs/PROFILE_SOURCES.md`,
 `docs/PROFILE_MAINTENANCE.md`, and `docs/CURSOR_AUTOMATION_PROMPT.md`) are
 listed in `_config.yml` under `exclude` so they are not part of that site.
 They stay in the repository so you and an agent can review them on GitHub.
