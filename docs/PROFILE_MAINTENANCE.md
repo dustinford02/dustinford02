@@ -40,6 +40,12 @@ The agent will:
 
 ## Running the checks yourself (optional)
 
+In a Cursor cloud workspace, open the forwarded **README preview** port
+(`6419`). The `start` command in `.cursor/environment.json` starts the
+`readme-preview` tmux session on boot and reuses it on repeat starts.
+Check `curl -fsS http://localhost:6419/` for the rendered profile; a
+successful environment build only confirms the install, not the preview.
+
 If you want to see the profile locally before merging:
 
 ```bash
