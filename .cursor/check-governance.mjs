@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { marked } from 'marked';
 
 const REQUIRED_EXCLUDES = [
   'AGENTS.md',
@@ -9,38 +10,33 @@ const REQUIRED_EXCLUDES = [
   'docs/PROFILE_SOURCES.md',
 ];
 
-const REQUIRED_DESIGN_TOKENS = [
-  // Professional mode (3 surfaces + 2 borders)
+const REQUIRED_HEX_TOKENS = [
   '#070b14',
   '#0d1526',
   '#142038',
   '#2a3a5c',
   '#5a6f96',
-  // Innovation Lab mode (3 surfaces + 2 borders)
   '#03050b',
   '#0a1830',
   '#0f1a33',
   '#31456e',
   '#6a80ab',
-  // Radius scale
-  '12px',
-  '10px',
-  '6px',
-  '20px',
-  '999px',
-  // Accessibility floors
-  '7.0:1',
-  '4.5:1',
-  '3.0:1',
-  'prefers-reduced-motion: reduce',
 ];
 
+const REQUIRED_RADIUS_TOKENS = ['12px', '10px', '6px', '20px', '999px'];
+const REQUIRED_CONTRAST_TOKENS = ['7.0:1', '4.5:1', '3.0:1'];
+
 const PRIVACY_DENY_PATTERNS = [
-  { label: 'email address', re: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i },
-  { label: 'direct phone number', re: /(?:\+1[-.\s]?)?\(\d{3}\)\s*\d{3}[-.\s]\d{4}\b/ },
+  // Catch emails everywhere (including inside inline code); require alphabetic domain label so `pkg@1.0.rc` won't false-positive.
+  { label: 'email address', re: /\b[A-Z0-9._%+-]+@[A-Z0-9-]*[A-Z][A-Z0-9-]*(?:\.[A-Z0-9-]+)*\.[A-Z]{2,12}\b/i },
+  // Direct phone numbers (with or without parentheses, plus tel: URIs; negative lookbehind avoids 4-4-4-4 ORCID IDs).
+  {
+    label: 'direct phone number',
+    re: /(?:(?<![\d-])(?:\+?1[-.\s])?(?:\(\d{3}\)\s*\d{3}[-.\s]\d{4}|\d{3}[-.\s]\d{3}[-.\s]\d{4})(?![\d-])|\btel:[+\d().-]{7,})/i,
+  },
   {
     label: 'security clearance',
-    re: /\b(?:security clearance|top secret|ts[/ -]sci|secret clearance|active clearance|confidential clearance|interim secret|clearance level|public trust|polygraph)\b/i,
+    re: /\b(?:security clearance|top[- ]secret|ts[/ -]sci|secret clearance|active clearance|confidential clearance|interim secret|clearance level|public trust|polygraph)\b/i,
   },
   {
     label: 'dollar amount',
@@ -51,10 +47,10 @@ const PRIVACY_DENY_PATTERNS = [
     re: /(?:shields\.io|badgen\.net|komarev\.com|github-readme-stats|visitor-badge|visitorbadge\.io|hits\.seeyoufarm|hits\.sh)/i,
   },
   {
-    label: 'raw script or 1x1 tracking pixel',
-    re: /(?:<script\b|<img\b[^>]*\b(?:width|height)\s*=\s*["']?1["']?)/i,
+    label: 'raw script or tracking pixel',
+    re: /(?:<script\b|<img\b[^>]*\b(?:width|height)\s*=\s*(?:["'](?:0|1)(?:px)?["']|(?:0|1)(?:px)?(?=[\s/>]))|<img\b[^>]*\bstyle\s*=\s*["'][^"']*\b(?:width|height)\s*:\s*(?:0|1)px\b)/i,
   },
-  { label: 'non-descriptive link text', re: /\[[^\]]*\bclick\s+here\b[^\]]*\]\(/i },
+  { label: 'non-descriptive link text', re: /\[[^\]]*\bclick\s+here\b[^\]]*\](?:\(|\[)/i },
 ];
 
 function stripYamlCommentOutsideQuotes(line) {
@@ -88,64 +84,123 @@ function normalizeExcludePath(entry) {
   return entry.replace(/^(?:\.\/|\/)+/, '').replace(/\/+$/, '');
 }
 
+function globToRegExp(glob) {
+  // Convert glob pattern (*, **, ?) into anchored regex to check if it matches README.md.
+  let out = '^';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '*') {
+      if (glob[i + 1] === '*') {
+        if (glob[i + 2] === '/') {
+          out += '(?:.*/)?';
+          i += 2;
+        } else {
+          out += '.*';
+          i += 1;
+        }
+      } else {
+        out += '[^/]*';
+      }
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else {
+      out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  out += '$';
+  return new RegExp(out, 'i');
+}
+
 function matchesReadmeGlob(entry) {
-  const norm = normalizeExcludePath(entry);
-  if (norm === 'README.md') return true;
-  if (norm === '*' || norm === '*.md' || norm === '**/*.md') return true;
-  if (/^readme\*?(\.md)?$/i.test(norm)) return true;
-  return false;
+  const trimmed = entry.trim();
+  if (trimmed === '.' || trimmed === './' || trimmed === '/' || trimmed === '') return true;
+  const norm = normalizeExcludePath(trimmed);
+  if (norm === '' || norm === '.' || norm === 'README.md') return true;
+  if (/[*?]/.test(norm)) {
+    return globToRegExp(norm).test('README.md');
+  }
+  return /^readme\.md$/i.test(norm);
 }
 
 /**
- * Parse top-level YAML `exclude:` supporting both block sequences (indented or column-0)
- * and inline flow sequences `[a, b]`, while rejecting nested or duplicate `exclude:` keys.
+ * Parse top-level YAML `exclude:` supporting unquoted or quoted keys (`exclude:`, `"exclude":`, `'exclude':`),
+ * inline & multiline flow sequences (`exclude: [...]`), column-0 or indented block sequences,
+ * and multiline block items (`-\n  README.md`), while rejecting duplicate or nested `exclude:` keys.
  */
 function parseTopLevelExclude(configYml) {
   const lines = configYml.split(/\r?\n/);
   const items = [];
   let excludeKeyCount = 0;
-  let inExclude = false;
+  let mode = null; // null | 'block' | 'flow'
+  let flowBuf = '';
+  let pendingDash = false;
+
+  function flushFlow(buf) {
+    const inner = buf.replace(/^\[/, '').replace(/\]$/, '').trim();
+    if (!inner) return;
+    for (const part of inner.split(',')) {
+      const val = unquoteYamlScalar(part);
+      if (val) items.push(val);
+    }
+  }
 
   for (const rawLine of lines) {
     const cleaned = stripYamlCommentOutsideQuotes(rawLine);
     if (!cleaned.trim()) continue;
 
-    // Top-level key MUST start at column 0 (never indented under another mapping).
-    const topKeyMatch = /^([A-Za-z0-9_-]+)\s*:(.*)$/.exec(cleaned);
-    if (topKeyMatch) {
-      const key = topKeyMatch[1];
-      const rest = topKeyMatch[2].trim();
-      if (key === 'exclude') {
-        excludeKeyCount++;
-        if (rest.startsWith('[') && rest.endsWith(']')) {
-          inExclude = false;
-          const inner = rest.slice(1, -1).trim();
-          if (inner) {
-            for (const part of inner.split(',')) {
-              const val = unquoteYamlScalar(part);
-              if (val) items.push(val);
-            }
-          }
-        } else if (rest === '') {
-          inExclude = true;
-        } else {
-          inExclude = false;
-          items.push(unquoteYamlScalar(rest));
-        }
-      } else {
-        inExclude = false;
+    if (mode === 'flow') {
+      flowBuf += ' ' + cleaned.trim();
+      if (cleaned.trim().endsWith(']')) {
+        flushFlow(flowBuf);
+        mode = null;
+        flowBuf = '';
       }
       continue;
     }
 
-    if (inExclude) {
-      // Allow both indented (`  - item`) and column-0 (`- item`) block sequence entries.
-      const itemMatch = /^\s*-\s+(.+)$/.exec(cleaned);
-      if (itemMatch) {
-        const val = unquoteYamlScalar(itemMatch[1]);
+    // Top-level key MUST start at column 0 (supports plain, single-quoted, or double-quoted key).
+    const topKeyMatch = /^(?:([A-Za-z0-9_-]+)|"([^"]+)"|'([^']+)')\s*:(.*)$/.exec(cleaned);
+    if (topKeyMatch) {
+      pendingDash = false;
+      const key = topKeyMatch[1] ?? topKeyMatch[2] ?? topKeyMatch[3];
+      const rest = topKeyMatch[4].trim();
+      if (key === 'exclude') {
+        excludeKeyCount++;
+        if (rest.startsWith('[')) {
+          if (rest.endsWith(']')) {
+            flushFlow(rest);
+            mode = null;
+          } else {
+            mode = 'flow';
+            flowBuf = rest;
+          }
+        } else if (rest === '') {
+          mode = 'block';
+        } else {
+          mode = null;
+          items.push(unquoteYamlScalar(rest));
+        }
+      } else {
+        mode = null;
+      }
+      continue;
+    }
+
+    if (mode === 'block') {
+      if (pendingDash) {
+        const val = unquoteYamlScalar(cleaned);
         if (val) items.push(val);
+        pendingDash = false;
+        continue;
+      }
+      const inlineItem = /^\s*-\s+(.+)$/.exec(cleaned);
+      if (inlineItem) {
+        const val = unquoteYamlScalar(inlineItem[1]);
+        if (val) items.push(val);
+      } else if (/^\s*-\s*$/.test(cleaned)) {
+        pendingDash = true;
       } else if (/^\S/.test(cleaned)) {
-        inExclude = false;
+        mode = null;
       }
     }
   }
@@ -154,60 +209,34 @@ function parseTopLevelExclude(configYml) {
 }
 
 /**
- * CommonMark-aware heading extractor:
- * - Handles CRLF/LF, backtick fences (>=3) and tilde fences (>=3).
- * - Handles ATX headings with 0..3 leading spaces and horizontal whitespace only.
- * - Handles Setext H1 (`===`) and H2 (`---`) headings.
+ * CommonMark heading extraction powered by `marked.lexer()` (already a pinned repo dependency).
+ * Accurately handles ATX, Setext (including single `=`/`-`), inline triple backticks,
+ * `~~~` and 4-backtick fences, CRLF, blockquotes, and raw HTML `<h1>`..`<h6>`.
  */
 function extractMarkdownHeadings(md) {
-  const lines = md.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   const headings = [];
-  let fenceChar = null;
-  let fenceLen = 0;
+  const tokens = marked.lexer(md);
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-
-    // Check fenced code block open/close (0..3 leading spaces)
-    const fenceOpen = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fenceChar) {
-      const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
-      if (closeRe.test(line)) {
-        fenceChar = null;
-        fenceLen = 0;
-      }
-      continue;
-    }
-    if (fenceOpen) {
-      fenceChar = fenceOpen[1][0];
-      fenceLen = fenceOpen[1].length;
-      continue;
-    }
-
-    // ATX heading (0..3 leading spaces, 1..6 #, horizontal space/tab or EOL)
-    const atx = /^ {0,3}(#{1,6})(?:[ \t]+(.+?))?[ \t]*#*$/.exec(line);
-    if (atx && (atx[2] ?? '').trim().length > 0) {
-      headings.push(atx[1].length);
-      continue;
-    }
-
-    // Setext heading: non-empty paragraph line followed by === (H1) or --- (H2)
-    if (line.trim() && !/^ {0,3}(?:[-*+]|\d+\.|>)\s/.test(line) && i + 1 < lines.length) {
-      const next = lines[i + 1];
-      if (/^ {0,3}={2,}[ \t]*$/.test(next)) {
-        headings.push(1);
-        i++;
-      } else if (/^ {0,3}-{2,}[ \t]*$/.test(next)) {
-        headings.push(2);
-        i++;
+  function walk(list) {
+    for (const tok of list) {
+      if (tok.type === 'heading') {
+        headings.push(tok.depth);
+      } else if (tok.type === 'html') {
+        for (const m of tok.text.matchAll(/<h([1-6])\b/gi)) {
+          headings.push(Number(m[1]));
+        }
+      } else if (tok.tokens && Array.isArray(tok.tokens)) {
+        walk(tok.tokens);
+      } else if (tok.items && Array.isArray(tok.items)) {
+        for (const item of tok.items) {
+          if (item.tokens) walk(item.tokens);
+        }
       }
     }
   }
-  return headings;
-}
 
-function stripInlineCodeForPrivacyScan(md) {
-  return md.replace(/`[^`\n]+`/g, '');
+  walk(tokens);
+  return headings;
 }
 
 /**
@@ -249,23 +278,40 @@ export function verifyProfileGovernance({ configYml, readmeMd, designMd }) {
     }
   }
 
-  const proseForEmail = stripInlineCodeForPrivacyScan(readmeMd);
   for (const rule of PRIVACY_DENY_PATTERNS) {
-    const target = rule.label === 'email address' ? proseForEmail : readmeMd;
-    if (rule.re.test(target)) {
+    if (rule.re.test(readmeMd)) {
       errors.push(`README.md privacy/style violation: matched ${rule.label}.`);
     }
   }
 
-  // 3. Complete DESIGN.md numeric token & shadow-ban contract verification
-  const lowerDesign = designMd.toLowerCase();
-  for (const token of REQUIRED_DESIGN_TOKENS) {
-    if (!lowerDesign.includes(token.toLowerCase())) {
-      errors.push(`DESIGN.md missing required numeric contract token: ${token}`);
+  // 3. Complete boundary-anchored DESIGN.md numeric token & shadow-ban verification
+  for (const hex of REQUIRED_HEX_TOKENS) {
+    const re = new RegExp(`(?<![0-9a-f])${hex}(?![0-9a-f])`, 'i');
+    if (!re.test(designMd)) {
+      errors.push(`DESIGN.md missing exact hex token: ${hex}`);
     }
   }
-  if (!/`?0`?\s+drop shadows/i.test(designMd) || !/`?box-shadow`?\s+and\s+`?drop-shadow`?\s+disabled/i.test(designMd)) {
-    errors.push('DESIGN.md must explicitly disable both box-shadow and drop-shadow (0 drop shadows).');
+  for (const rad of REQUIRED_RADIUS_TOKENS) {
+    const re = new RegExp(`(?<![0-9])${rad}(?![0-9a-z])`, 'i');
+    if (!re.test(designMd)) {
+      errors.push(`DESIGN.md missing exact radius token: ${rad}`);
+    }
+  }
+  for (const floor of REQUIRED_CONTRAST_TOKENS) {
+    const escaped = floor.replace('.', '\\.');
+    const re = new RegExp(`(?<![0-9.])${escaped}(?![0-9])`);
+    if (!re.test(designMd)) {
+      errors.push(`DESIGN.md missing exact contrast floor: ${floor}`);
+    }
+  }
+  if (!/`?prefers-reduced-motion:\s*reduce`?/i.test(designMd)) {
+    errors.push('DESIGN.md missing prefers-reduced-motion: reduce rule.');
+  }
+  if (
+    !/(?<![0-9])`?0`?\s+drop shadows\b/i.test(designMd) ||
+    !/`?box-shadow`?\s+and\s+`?drop-shadow`?\s+disabled\b/i.test(designMd)
+  ) {
+    errors.push('DESIGN.md must explicitly declare 0 drop shadows (box-shadow and drop-shadow disabled).');
   }
 
   return { ok: errors.length === 0, errors };

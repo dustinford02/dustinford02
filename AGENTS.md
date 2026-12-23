@@ -98,9 +98,9 @@ Run from the repository root (see `docs/PROFILE_MAINTENANCE.md` for detail):
   check. The preview sanitizes HTML, so raw HTML in the Markdown will not
   execute.
 - `npm run check:links` — verify links resolve. LinkedIn blocks automated
- requests and is reported as a manual-review skip; confirm it by hand.
+  requests and is reported as a manual-review skip; confirm it by hand.
 - `npm run check:governance` — verify `_config.yml` excludes, privacy rules,
- heading hierarchy, and `DESIGN.md` numeric token parity.
+  heading hierarchy, and `DESIGN.md` numeric token parity.
 
 Prepare the change, summarize what changed and what was deliberately
 excluded, note any unresolved questions, and leave the PR unmerged for a

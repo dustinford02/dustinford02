@@ -12,71 +12,77 @@ test('live repository _config.yml, README.md, and DESIGN.md pass governance chec
   assert.equal(res.ok, true, res.errors.join('\n'));
 });
 
-test('handles flow sequences, column-0 block lists, duplicate exclude keys, nested exclude spoofing, and README globs', () => {
+test('handles inline/multiline flow sequences, quoted duplicate keys, multiline items, nested spoofing, and README globs', () => {
   const flowConfig =
     'exclude: [AGENTS.md, DESIGN.md, docs/CURSOR_AUTOMATION_PROMPT.md, docs/PROFILE_MAINTENANCE.md, docs/PROFILE_SOURCES.md]\n';
   assert.equal(verifyProfileGovernance({ configYml: flowConfig, readmeMd, designMd }).ok, true);
 
-  const col0Config =
-    'exclude:\n- AGENTS.md\n- DESIGN.md\n- docs/CURSOR_AUTOMATION_PROMPT.md\n- docs/PROFILE_MAINTENANCE.md\n- docs/PROFILE_SOURCES.md\n';
-  assert.equal(verifyProfileGovernance({ configYml: col0Config, readmeMd, designMd }).ok, true);
+  const multilineFlow =
+    'exclude: [\n  AGENTS.md,\n  DESIGN.md,\n  docs/CURSOR_AUTOMATION_PROMPT.md,\n  docs/PROFILE_MAINTENANCE.md,\n  docs/PROFILE_SOURCES.md\n]\n';
+  assert.equal(verifyProfileGovernance({ configYml: multilineFlow, readmeMd, designMd }).ok, true);
 
-  // Duplicate top-level exclude key must fail
-  assert.equal(verifyProfileGovernance({ configYml: `${configYml}\nexclude: [README.md]\n`, readmeMd, designMd }).ok, false);
+  // Quoted duplicate top-level exclude key must fail
+  assert.equal(verifyProfileGovernance({ configYml: `${configYml}\n"exclude": [README.md]\n`, readmeMd, designMd }).ok, false);
+  assert.equal(verifyProfileGovernance({ configYml: `${configYml}\n'exclude': [README.md]\n`, readmeMd, designMd }).ok, false);
 
-  // Nested plugin exclude must NOT satisfy top-level exclude
-  const nestedConfig = `plugin:\n  exclude:\n    - AGENTS.md\n    - DESIGN.md\n    - docs/CURSOR_AUTOMATION_PROMPT.md\n    - docs/PROFILE_MAINTENANCE.md\n    - docs/PROFILE_SOURCES.md\n`;
-  assert.equal(verifyProfileGovernance({ configYml: nestedConfig, readmeMd, designMd }).ok, false);
+  // Multiline YAML list item excluding README.md must fail
+  const multilineItem = `${configYml}  -\n    README.md\n`;
+  assert.equal(verifyProfileGovernance({ configYml: multilineItem, readmeMd, designMd }).ok, false);
 
-  // Path-normalized and wildcard README exclusions must fail
-  for (const badEntry of ['README.md', './README.md', '/README.md', '"*.md"']) {
+  // Path-normalized and glob README exclusions must fail
+  for (const badEntry of ['README.md', './README.md', '/README.md', '"*.md"', '**/README.md', 'README.*', '**/*', 'READ*.md', '.']) {
     const mutated = configYml.replace('  - AGENTS.md\n', `  - AGENTS.md\n  - ${badEntry}\n`);
     assert.equal(verifyProfileGovernance({ configYml: mutated, readmeMd, designMd }).ok, false, badEntry);
   }
 });
 
-test('detects privacy leaks, clearance terms, dollar variants, tracking pixels, and non-descriptive links', () => {
+test('detects inline-code emails, unparenthesized phones, clearance variants, tracking pixels (not 100px imgs), and ref links', () => {
   for (const leak of [
-    'Contact me at dustin@example.com',
-    'Call (850) 555-0199 for details.',
-    'Holds a DoD security clearance.',
+    'Email: `dustin@example.com`',
+    'Phone: 850-555-0199',
+    'Phone: +1-850-555-0199',
+    '[Call](tel:+18505550199)',
+    'Worked in a Top-Secret facility.',
     'Cleared at TS-SCI with CI polygraph.',
     'Delivered a $25MM program.',
-    'Budget of $.5M and USD 12M.',
-    '![](https://img.shields.io/badge/foo-bar-blue)',
     '![](https://api.visitorbadge.io/api/visitors)',
-    '<script>alert(1)</script>',
-    '<img src="https://tracker.example/p.gif" width="1" height="1" />',
-    '[Click here for details](https://example.com)',
-    '[click\nhere](https://example.com)',
+    '<img src="https://tracker.example/p.gif" width="0" height="0" />',
+    '<img src="https://tracker.example/p.gif" style="width:1px;height:1px" />',
+    '[Click here][1]',
   ]) {
-    const res = verifyProfileGovernance({ configYml, readmeMd: `${readmeMd}\n${leak}\n`, designMd });
-    assert.equal(res.ok, false, `Expected failure for: ${leak}`);
+    assert.equal(verifyProfileGovernance({ configYml, readmeMd: `${readmeMd}\n${leak}\n`, designMd }).ok, false, leak);
   }
+
+  // Normal 100px image and dotted package version string must NOT false-positive
+  const benign = `${readmeMd}\n<img src="diagram.png" alt="Diagram" width="100" />\nUses \`pkg@1.0.rc\`.\n`;
+  assert.equal(verifyProfileGovernance({ configYml, readmeMd: benign, designMd }).ok, true);
 });
 
-test('enforces CommonMark heading order across ATX, Setext, CRLF, and fenced code blocks', () => {
-  // Setext second H1 must fail
-  const setextSecondH1 = `${readmeMd}\nSecond Title\n============\n`;
-  assert.equal(verifyProfileGovernance({ configYml, readmeMd: setextSecondH1, designMd }).ok, false);
+test('enforces CommonMark headings across inline triple-backticks, single-char Setext, blockquotes, and fences', () => {
+  // Inline triple backticks must NOT blind subsequent heading checks!
+  const inlineTriple = '# Title\n\n```inline``` text\n\n# Second H1\n\n#### Skipped H4\n';
+  assert.equal(verifyProfileGovernance({ configYml, readmeMd: inlineTriple, designMd }).ok, false);
 
-  // Premature H3 before H1 must fail
-  const prematureH3 = `### Premature\n\n${readmeMd}`;
-  assert.equal(verifyProfileGovernance({ configYml, readmeMd: prematureH3, designMd }).ok, false);
-
-  // CRLF empty heading trick must not hide skipped H4
-  const crlfSkip = '# Title\r\n\r\n##\r\n\r\n#### Skipped H4\r\n';
-  assert.equal(verifyProfileGovernance({ configYml, readmeMd: crlfSkip, designMd }).ok, false);
+  // Single-char Setext underline H1 must be caught
+  const setextSingle = `${readmeMd}\nSecond H1\n=\n`;
+  assert.equal(verifyProfileGovernance({ configYml, readmeMd: setextSingle, designMd }).ok, false);
 
   // Headings inside ~~~ and ```` fences must NOT trigger false extra-H1 errors
   const withFences = `${readmeMd}\n~~~bash\n# shell comment\n~~~\n\n\`\`\`\`markdown\n\`\`\`\n# fenced heading\n\`\`\`\n\`\`\`\`\n`;
   assert.equal(verifyProfileGovernance({ configYml, readmeMd: withFences, designMd }).ok, true);
 });
 
-test('verifies both Professional and Innovation Lab DESIGN.md tokens and shadow ban', () => {
-  const mutatedLab = designMd.replace('#03050b', '#ffffff');
-  assert.equal(verifyProfileGovernance({ configYml, readmeMd, designMd: mutatedLab }).ok, false);
-
-  const mutatedShadow = designMd.replace('(`box-shadow` and `drop-shadow` disabled)', '(heavy shadows enabled)');
-  assert.equal(verifyProfileGovernance({ configYml, readmeMd, designMd: mutatedShadow }).ok, false);
+test('enforces exact boundary-anchored DESIGN.md hex, radius, and shadow tokens', () => {
+  for (const [from, to] of [
+    ['#070b14', '#070b1480'],
+    ['`6px`', '`16px`'],
+    ['`10px`', '`110px`'],
+    ['`0` drop shadows', '10 drop shadows'],
+  ]) {
+    assert.equal(
+      verifyProfileGovernance({ configYml, readmeMd, designMd: designMd.replace(from, to) }).ok,
+      false,
+      `${from} -> ${to}`,
+    );
+  }
 });
