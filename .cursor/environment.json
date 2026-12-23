@@ -1,12 +1,7 @@
 {
   "name": "dustinford02 profile README",
   "install": "npm ci",
-  "terminals": [
-    {
-      "name": "readme-preview",
-      "command": "npm run preview"
-    }
-  ],
+  "start": "[ ! -d '/agent/repos/dustinford02' ] || cd '/agent/repos/dustinford02' || exit $?\ntmux has-session -t '=readme-preview' 2>/dev/null || tmux new-session -d -s readme-preview 'npm run preview'",
   "ports": [
     {
       "name": "README preview",
