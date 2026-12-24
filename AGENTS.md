@@ -79,6 +79,7 @@ Markdown files into public pages unless `_config.yml` excludes them.
 These internal files must remain in the `exclude` list:
 
 - `AGENTS.md`
+- `DESIGN.md`
 - `docs/CURSOR_AUTOMATION_PROMPT.md`
 - `docs/PROFILE_MAINTENANCE.md`
 - `docs/PROFILE_SOURCES.md`
@@ -98,6 +99,8 @@ Run from the repository root (see `docs/PROFILE_MAINTENANCE.md` for detail):
   execute.
 - `npm run check:links` — verify links resolve. LinkedIn blocks automated
   requests and is reported as a manual-review skip; confirm it by hand.
+- `npm run check:governance` — verify `_config.yml` excludes, privacy rules,
+  heading hierarchy, and `DESIGN.md` numeric token parity.
 
 Prepare the change, summarize what changed and what was deliberately
 excluded, note any unresolved questions, and leave the PR unmerged for a

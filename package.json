@@ -8,7 +8,8 @@
     "lint": "markdownlint-cli2 \"**/*.md\"",
     "build": "node .cursor/preview.mjs --build",
     "preview": "node .cursor/preview.mjs",
-    "check:links": "node .cursor/check-links.mjs README.md"
+    "check:links": "node .cursor/check-links.mjs README.md",
+    "check:governance": "node .cursor/check-governance.mjs && node --test .cursor/check-governance.test.mjs"
   },
   "devDependencies": {
     "github-markdown-css": "5.8.1",

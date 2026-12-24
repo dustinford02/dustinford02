@@ -45,8 +45,8 @@ docs/PROFILE_SOURCES.md exactly.
      anything you cannot verify. Never infer credentials, dates, or
      metrics. Keep all privacy rules: no email, clearance, dollar amounts,
      client-specific program names, tracking, or precise location.
-4. Validate: run npm ci, npm run lint, npm run build, and npm run
-   check:links. Fix issues you introduced.
+4. Validate: run npm ci, npm run lint, npm run build, npm run
+   check:governance, and npm run check:links. Fix issues you introduced.
 5. Open a draft pull request against main on a new branch. In the
    description, list what changed, what you deliberately excluded, any
    unresolved questions, and the exact review action for a human. Do not
